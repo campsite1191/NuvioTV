@@ -1,0 +1,93 @@
+name: Build patched Nuvio + IPTV
+
+on:
+  push:
+    paths:
+      - '.github/workflows/**'
+      - 'patches/**'
+      - 'scripts/**'
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+      - 'patches/**'
+      - 'scripts/**'
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: Branch, tag, or commit to build from Nuvio + IPTV
+        required: false
+        default: dev
+        type: string
+  schedule:
+    - cron: '0 6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: patched-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build APK with local patches
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out build configuration and patches
+        uses: actions/checkout@v4
+        with:
+          path: customizations
+
+      - name: Check out Nuvio + IPTV
+        uses: actions/checkout@v4
+        with:
+          repository: homelessbrian/NuvioPlusIPTV
+          ref: ${{ inputs.upstream_ref || 'dev' }}
+          path: upstream
+          fetch-depth: 1
+
+      - name: Apply local patches
+        run: bash scripts/apply-patches.sh "$GITHUB_WORKSPACE/upstream" "$GITHUB_WORKSPACE/customizations/patches"
+        working-directory: customizations
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: upstream/vpn-android/native/go.sum
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: upstream/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install CMake required by upstream
+        run: |
+          if [ ! -x "$ANDROID_HOME/cmake/3.22.1/bin/cmake" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'cmake;3.22.1'
+          fi
+
+      - name: Build APK
+        working-directory: upstream
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleFullRelease --stacktrace --parallel --build-cache \
+            -PprCi=true \
+            -x lintVitalAnalyzeFullRelease \
+            -x lintVitalReportFullRelease \
+            -x lintVitalFullRelease
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuvio-plus-iptv-${{ github.run_number }}-${{ github.run_attempt }}
+          path: upstream/app/build/outputs/apk/full/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
