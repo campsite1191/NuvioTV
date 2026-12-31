@@ -77,28 +77,14 @@ jobs:
 
       - name: Work out the version number
         id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          BASE=$(grep -m1 -E '^\s*versionName = "' upstream/app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
-          if [ -z "$BASE" ]; then echo "Couldn't read versionName from app/build.gradle.kts" >&2; exit 1; fi
-          if [[ "$BASE" == *-* ]]; then
-            PREFIX="$BASE."
-          else
-            IFS=. read -r MA MI PA <<< "$BASE"
-            PREFIX="$MA.$MI.$((PA + 1))-patched."
-          fi
-          LAST=$(gh release list -R "$GITHUB_REPOSITORY" --limit 200 --json tagName -q '.[].tagName' \
-            | grep -F "$PREFIX" | sed "s/^$(printf '%s' "$PREFIX" | sed 's/[.[\*^$/]/\\&/g')//" \
-            | grep -E '^[0-9]+$' | sort -n | tail -1 || true)
-          N=$(( ${LAST:-0} + 1 ))
-          if [ "$N" -gt 99 ]; then echo "Too many patched builds on one Nuvio version (max 99)" >&2; exit 1; fi
-          VERSION="$PREFIX$N"
-          # Keep the version code above upstream public releases and test builds, and make every
-          # patched build newer than the last even when the upstream version changes.
+          VERSION=$(grep -m1 -E '^\s*versionName = "' upstream/app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
+          if [ -z "$VERSION" ]; then echo "Couldn't read versionName from app/build.gradle.kts" >&2; exit 1; fi
+          # Keep the upstream version name; only raise the version code above upstream public
+          # releases and previous builds so Android updates in place.
           MINUTES=$(( ( $(date -u +%s) - 1767225600 ) / 60 ))
           CODE=$(( 1500000000 + MINUTES ))
-          echo "Nuvio base $BASE -> patched release $VERSION (build $N, version code $CODE)"
+          echo "Upstream version $VERSION (version code $CODE)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "upstream_commit=$(git -C upstream rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
@@ -255,8 +241,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleFullRelease --stacktrace --parallel --build-cache \
-            -PlivetvVersionCode=${{ steps.version.outputs.code }} \
-            -PlivetvVersionName=${{ steps.version.outputs.version }}
+            -PlivetvVersionCode=${{ steps.version.outputs.code }}
 
       - name: Package OpenVPN 2 corresponding source
         working-directory: upstream
