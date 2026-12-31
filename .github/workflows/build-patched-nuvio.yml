@@ -1,11 +1,6 @@
 name: Build patched Nuvio + IPTV
 
 on:
-  push:
-    paths:
-      - '.github/workflows/**'
-      - 'patches/**'
-      - 'scripts/**'
   pull_request:
     paths:
       - '.github/workflows/**'
