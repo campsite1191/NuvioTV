@@ -80,13 +80,8 @@ jobs:
         run: |
           VERSION=$(grep -m1 -E '^\s*versionName = "' upstream/app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
           if [ -z "$VERSION" ]; then echo "Couldn't read versionName from app/build.gradle.kts" >&2; exit 1; fi
-          # Keep the upstream version name; only raise the version code above upstream public
-          # releases and previous builds so Android updates in place.
-          MINUTES=$(( ( $(date -u +%s) - 1767225600 ) / 60 ))
-          CODE=$(( 1500000000 + MINUTES ))
-          echo "Upstream version $VERSION (version code $CODE)"
+          echo "Upstream version $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "upstream_commit=$(git -C upstream rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Release notes
@@ -240,8 +235,7 @@ jobs:
           LIVETV_APP_KEY: ${{ secrets.LIVETV_APP_KEY }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleFullRelease --stacktrace --parallel --build-cache \
-            -PlivetvVersionCode=${{ steps.version.outputs.code }}
+          ./gradlew :app:assembleFullRelease --stacktrace --parallel --build-cache
 
       - name: Package OpenVPN 2 corresponding source
         working-directory: upstream
