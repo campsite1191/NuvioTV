@@ -9,8 +9,9 @@ index dc8a8c1..bea5b8f 100644
              .orElse("androidx.test.runner.AndroidJUnitRunner")
              .get()
 -        minSdk = 24
+-        targetSdk = 36
 +        minSdk = 31
-         targetSdk = 36
++        targetSdk = 31
 +        ndk {
 +            abiFilters.clear()
 +            abiFilters.add("armeabi-v7a")
