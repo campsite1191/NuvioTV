@@ -12,10 +12,13 @@ name: Release Patched Nuvio + IPTV
 #                              update over an installed NuvioPlusIPTV app.
 #   NUVIO_BACKEND_URL          optional; defaults to the official Nuvio backend (https://api.nuvio.tv)
 #   NUVIO_BACKEND_KEY          optional; defaults to Nuvio's public publishable key
-#   plus the optional app keys used by the upstream release workflow: TMDB_API_KEY,
-#   TRAKT_CLIENT_ID, TRAKT_CLIENT_SECRET, SIMKL_CLIENT_ID, SIMKL_APP_NAME, MDBLIST_CLIENT_ID,
-#   GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET, PREMIUMIZE_CLIENT_ID,
-#   IMDB_RATINGS_API_BASE_URL, IMDB_TAPFRAME_API_BASE_URL, INTRODB_API_URL, THESPORTSDB_API_KEY.
+#   The shared app keys default to the public values embedded in the official NuvioTV app; repo
+#   secrets of the same names override them: TMDB_API_KEY, TRAKT_CLIENT_ID, TRAKT_CLIENT_SECRET,
+#   SIMKL_CLIENT_ID, SIMKL_APP_NAME, MDBLIST_CLIENT_ID, PREMIUMIZE_CLIENT_ID,
+#   IMDB_RATINGS_API_BASE_URL, TRAILER_API_URL, INTRODB_API_URL.
+#   Optional fork-only keys: GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET,
+#   THESPORTSDB_API_KEY (falls back to the public demo key), IMDB_TAPFRAME_API_BASE_URL,
+#   PLAYBACK_REPORTS_BASE_URL (unset in the official app).
 
 on:
   push:
@@ -161,23 +164,28 @@ jobs:
         env:
           NUVIO_BACKEND_URL: ${{ secrets.NUVIO_BACKEND_URL || 'https://api.nuvio.tv' }}
           NUVIO_BACKEND_KEY: ${{ secrets.NUVIO_BACKEND_KEY || 'sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN' }}
-          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
-          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
-          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
-          SIMKL_APP_NAME: ${{ secrets.SIMKL_APP_NAME }}
-          MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
+          # Defaults are the public client keys/endpoints embedded in the official NuvioTV app;
+          # set a repo secret with the same name to override one.
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY || '01926d2187b6a5d861eefc750e9df3e3' }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID || '5783db7c46a5b22f072d4b224f9bd7dc2cbaba66dbe3515d1feb59e3ca72394c' }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET || 'bf6e7561dafee902f5a2a67d2b31feac1563632f331f3958c978aff6389ea384' }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID || 'dc20e0db975583b15096267cee79cd23b1f56d4bd301ce3c51e4a96a49c834a6' }}
+          SIMKL_APP_NAME: ${{ secrets.SIMKL_APP_NAME || 'nuvio' }}
+          MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID || 'kMMZyv8qithmUSF5102U6HTAPEDqfHtNbn1W4gkz' }}
           GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
           GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
-          PREMIUMIZE_CLIENT_ID: ${{ secrets.PREMIUMIZE_CLIENT_ID }}
+          PREMIUMIZE_CLIENT_ID: ${{ secrets.PREMIUMIZE_CLIENT_ID || '450935904' }}
           THESPORTSDB_API_KEY: ${{ secrets.THESPORTSDB_API_KEY }}
           # IMDb ratings (episode ratings and the rating on details pages) come from Nuvio's
           # ratings services; without these the app has nowhere to ask, so no ratings show.
-          IMDB_RATINGS_API_BASE_URL: ${{ secrets.IMDB_RATINGS_API_BASE_URL }}
+          IMDB_RATINGS_API_BASE_URL: ${{ secrets.IMDB_RATINGS_API_BASE_URL || 'https://seriesgraph.com/' }}
           IMDB_TAPFRAME_API_BASE_URL: ${{ secrets.IMDB_TAPFRAME_API_BASE_URL }}
           # Skip intro: IntroDB (introdb.app), a free and open timestamp service (no key needed to
           # read). A secret can point it elsewhere; otherwise the public address is used.
-          INTRODB_API_URL: ${{ secrets.INTRODB_API_URL }}
+          INTRODB_API_URL: ${{ secrets.INTRODB_API_URL || 'https://api.introdb.app/' }}
+          # In-app trailers use the same endpoint as the official NuvioTV app.
+          TRAILER_API_URL: ${{ secrets.TRAILER_API_URL || 'https://trailer2.nuvioapp.space/' }}
+          PLAYBACK_REPORTS_BASE_URL: ${{ secrets.PLAYBACK_REPORTS_BASE_URL }}
         run: |
           : > keys.properties
           add() { if [ -n "$2" ]; then echo "$1=$2" >> keys.properties; fi; }
@@ -207,7 +215,9 @@ jobs:
           add THESPORTSDB_API_KEY "$THESPORTSDB_API_KEY"
           add IMDB_RATINGS_API_BASE_URL "$IMDB_RATINGS_API_BASE_URL"
           add IMDB_TAPFRAME_API_BASE_URL "$IMDB_TAPFRAME_API_BASE_URL"
-          add INTRODB_API_URL "${INTRODB_API_URL:-https://api.introdb.app/}"
+          add INTRODB_API_URL "$INTRODB_API_URL"
+          add TRAILER_API_URL "$TRAILER_API_URL"
+          add PLAYBACK_REPORTS_BASE_URL "$PLAYBACK_REPORTS_BASE_URL"
           # Dolby Vision profile 7 to 8.1 conversion (libdovi, prebuilt in DV7/libdovi).
           # Without it, TVs with no DV7 decoder get stuck on "Starting stream" with DV7 files.
           add DOVI_NATIVE_ENABLED true
