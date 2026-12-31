@@ -5,15 +5,17 @@ name: Release Patched Nuvio + IPTV
 # to main and can also be started from the Actions tab.
 #
 # Secrets:
-#   LIVETV_APP_KEY             required for the full build (cloud sync and Sports; same as upstream)
+#   LIVETV_APP_KEY             optional; key for the fork's livetv-cloud /v2 endpoints. Without
+#                              it the app falls back to the public /v1 sync and nuvio-data files.
 #   LIVETV_KEYSTORE_BASE64     optional; alias "livetv", store/key password "livetvfork".
 #                              Without it the upstream repo's keystore is used, so builds can
 #                              update over an installed NuvioPlusIPTV app.
-#   plus the optional app keys used by the upstream release workflow: NUVIO_BACKEND_URL,
-#   NUVIO_BACKEND_KEY, TMDB_API_KEY, TRAKT_CLIENT_ID, TRAKT_CLIENT_SECRET, SIMKL_CLIENT_ID,
-#   SIMKL_APP_NAME, MDBLIST_CLIENT_ID, GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET,
-#   PREMIUMIZE_CLIENT_ID, IMDB_RATINGS_API_BASE_URL, IMDB_TAPFRAME_API_BASE_URL,
-#   INTRODB_API_URL, THESPORTSDB_API_KEY.
+#   NUVIO_BACKEND_URL          optional; defaults to the official Nuvio backend (https://api.nuvio.tv)
+#   NUVIO_BACKEND_KEY          optional; defaults to Nuvio's public publishable key
+#   plus the optional app keys used by the upstream release workflow: TMDB_API_KEY,
+#   TRAKT_CLIENT_ID, TRAKT_CLIENT_SECRET, SIMKL_CLIENT_ID, SIMKL_APP_NAME, MDBLIST_CLIENT_ID,
+#   GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET, PREMIUMIZE_CLIENT_ID,
+#   IMDB_RATINGS_API_BASE_URL, IMDB_TAPFRAME_API_BASE_URL, INTRODB_API_URL, THESPORTSDB_API_KEY.
 
 on:
   push:
@@ -158,8 +160,8 @@ jobs:
       - name: Write app keys
         working-directory: upstream
         env:
-          NUVIO_BACKEND_URL: ${{ secrets.NUVIO_BACKEND_URL }}
-          NUVIO_BACKEND_KEY: ${{ secrets.NUVIO_BACKEND_KEY }}
+          NUVIO_BACKEND_URL: ${{ secrets.NUVIO_BACKEND_URL || 'https://api.nuvio.tv' }}
+          NUVIO_BACKEND_KEY: ${{ secrets.NUVIO_BACKEND_KEY || 'sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN' }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
           TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
@@ -180,22 +182,20 @@ jobs:
         run: |
           : > keys.properties
           add() { if [ -n "$2" ]; then echo "$1=$2" >> keys.properties; fi; }
-          if [ -n "$NUVIO_BACKEND_URL" ]; then
-            BACKEND="${NUVIO_BACKEND_URL%/}"
-            add NUVIO_SUPABASE_URL "$BACKEND"
-            add NUVIO_SUPABASE_ANON_KEY "$NUVIO_BACKEND_KEY"
-            case "$BACKEND" in
-              *api.nuvio.tv*)
-                # Official Nuvio accounts: the app's built-in nuvio.tv login pages are already right.
-                ;;
-              *)
-                # Self-hosted server: its login pages live on the server itself.
-                add TV_LOGIN_WEB_BASE_URL "$BACKEND/tv-login"
-                add DEVICE_LOGIN_WEB_BASE_URL "$BACKEND/link"
-                add AVATAR_PUBLIC_BASE_URL "$BACKEND/storage/v1/object/public/avatars"
-                ;;
-            esac
-          fi
+          BACKEND="${NUVIO_BACKEND_URL%/}"
+          add NUVIO_SUPABASE_URL "$BACKEND"
+          add NUVIO_SUPABASE_ANON_KEY "$NUVIO_BACKEND_KEY"
+          case "$BACKEND" in
+            *api.nuvio.tv*)
+              # Official Nuvio accounts: the app's built-in nuvio.tv login pages are already right.
+              ;;
+            *)
+              # Self-hosted server: its login pages live on the server itself.
+              add TV_LOGIN_WEB_BASE_URL "$BACKEND/tv-login"
+              add DEVICE_LOGIN_WEB_BASE_URL "$BACKEND/link"
+              add AVATAR_PUBLIC_BASE_URL "$BACKEND/storage/v1/object/public/avatars"
+              ;;
+          esac
           add TMDB_API_KEY "$TMDB_API_KEY"
           add TRAKT_CLIENT_ID "$TRAKT_CLIENT_ID"
           add TRAKT_CLIENT_SECRET "$TRAKT_CLIENT_SECRET"
@@ -240,10 +240,10 @@ jobs:
       - name: Build APK
         working-directory: upstream
         env:
-          # The app key for cloud sync and the sports files (same as APP_KEY in the Worker).
+          # Optional key for the fork's livetv-cloud /v2 endpoints. Without it the app uses the
+          # public /v1 cloud sync and the public nuvio-data files with the main Nuvio account.
           LIVETV_APP_KEY: ${{ secrets.LIVETV_APP_KEY }}
         run: |
-          if [ -z "$LIVETV_APP_KEY" ]; then echo "::error::Add the LIVETV_APP_KEY secret first (cloud sync and Sports need it)."; exit 1; fi
           chmod +x gradlew
           ./gradlew :app:assembleFullRelease --stacktrace --parallel --build-cache \
             -PlivetvVersionCode=${{ steps.version.outputs.code }} \
