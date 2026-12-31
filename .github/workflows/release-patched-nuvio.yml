@@ -47,12 +47,12 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Check out patches
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: customizations
 
       - name: Check out Nuvio + IPTV
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: homelessbrian/NuvioPlusIPTV
           ref: ${{ inputs.upstream_ref || 'dev' }}
