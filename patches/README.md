@@ -10,7 +10,7 @@ git diff --binary > patches/001-my-change.patch
 
 The workflow can also be started manually with another upstream branch, tag, or commit. It builds the `fullRelease` APK using CI/debug signing and uploads the APKs as a workflow artifact; it does not publish a release.
 
-The first patch, `001-nutube-video-formats.patch`, adds a read-only Video formats panel to NuTube's player settings. It reports the formats exposed by Media3 for the current stream, including resolution, codec, bitrate, frame rate, device support, and which format is selected. It cannot list formats that the stream does not expose to the player.
+The first patch, `001-nutube-video-formats.patch`, turns NuTube's player Quality menu into the list of video formats the current stream offers. Auto stays at the top; each format below shows its resolution and quality (for example 1080p, 1920 × 1080), codec family and codec string, bitrate, frame rate, YouTube's format id (itag), whether this device can play it, and which one is playing. Formats are ranked: playable first, then on weak devices the ones a hardware decoder takes, then the bigger picture (2160p before 1440p, 1080p, …), 60 fps before 30, AV1 and VP9 before H.264 and the rest, and within the same size, frame rate and codec tier the higher bits per pixel per frame — between AV1 and VP9 the richer encode wins. Picking a format plays that exact track and remembers its size as the quality; Auto lets the player choose. It cannot list formats that the stream does not expose to the player; YouTube's live streams, for instance, are played from a smaller H.264-only manifest, so fewer formats show there.
 
 ## Workflows
 

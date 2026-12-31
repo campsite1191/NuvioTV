@@ -1,35 +1,3 @@
---- a/optional-videos/kotlin/com/nuvio/tv/youtube/VideoPlayer.kt
-+++ b/optional-videos/kotlin/com/nuvio/tv/youtube/VideoPlayer.kt
-@@ -441,6 +441,7 @@
-     val unnamed: (Int) -> String = { n -> context.getString(R.string.nutube_track_n, n) }
-     val captions = remember(tracksVersion, offLabel) { captionChoices(player, offLabel, unnamed) }
-     val audio = remember(tracksVersion) { audioChoices(player, unnamed) }
-+    val videoFormats = remember(tracksVersion) { videoFormatInfo(player, context) }
-     val captionsOn = captions.drop(1).any { it.selected }
-     val downloaded = rememberVideoDownloaded(video.videoId)
-     val about = info.info
-@@ -766,6 +767,13 @@
-                     val hiddenDone = stringResource(R.string.nutube_not_interested_done)
-                     val rows = mutableListOf<PlayerSetting>()
-                     rows += PlayerSetting(stringResource(R.string.mpb_quality), if (quality <= 0) stringResource(R.string.mpb_auto) else "${quality}p") { openSheet(PlayerSheet.QUALITY) }
-+                    val supportedFormatCount = videoFormats.count { it.supported }
-+                    val formatSummary = if (videoFormats.isEmpty()) {
-+                        stringResource(R.string.nutube_video_formats_not_available)
-+                    } else {
-+                        stringResource(R.string.nutube_video_formats_summary, supportedFormatCount, videoFormats.size)
-+                    }
-+                    rows += PlayerSetting(stringResource(R.string.nutube_video_formats), formatSummary) { openSheet(PlayerSheet.VIDEO_FORMATS) }
-                     if (!video.isLive) rows += PlayerSetting(
-                         stringResource(R.string.cd_playback_speed), if (speed == 1f) stringResource(R.string.player_speed_normal) else speedText(speed)
-                     ) { openSheet(PlayerSheet.SPEED) }
-@@ -802,6 +810,7 @@
-                 PlayerSheet.AUDIO -> NuTubeChoiceSheet(stringResource(R.string.mpb_audio), audio.map { c ->
-                     SheetChoice(c.label, c.selected) { c.apply(); fromSettings = false }
-                 }, ::closeSheet)
-+                PlayerSheet.VIDEO_FORMATS -> NuTubeVideoFormatsSheet(videoFormats, ::closeSheet)
-                 PlayerSheet.QUALITY -> {
-                     val auto = stringResource(R.string.mpb_auto)
-                     val heights = YouTubeSettings.qualityCycle(context).distinct()
 --- a/optional-videos/kotlin/com/nuvio/tv/youtube/NuTubePlayBar.kt
 +++ b/optional-videos/kotlin/com/nuvio/tv/youtube/NuTubePlayBar.kt
 @@ -9,6 +9,7 @@
@@ -40,106 +8,207 @@
  import androidx.compose.animation.animateContentSize
  import androidx.compose.animation.core.tween
  import androidx.compose.foundation.Image
-@@ -129,7 +130,7 @@
- 
- /** Which pop-up is open over the NuTube player. */
- internal enum class PlayerSheet {
--    NONE, DETAILS, DESCRIPTION, COMMENTS, PLAYLISTS, CHAPTERS, SETTINGS, CHAT_STYLE, CAPTIONS, AUDIO, QUALITY, SPEED, DOWNLOAD
-+    NONE, DETAILS, DESCRIPTION, COMMENTS, PLAYLISTS, CHAPTERS, SETTINGS, CHAT_STYLE, CAPTIONS, AUDIO, QUALITY, VIDEO_FORMATS, SPEED, DOWNLOAD
- }
- 
- /** The NuTube play bar's buttons, in the order they sit on the bar. */
-@@ -156,6 +157,63 @@
- 
+@@ -100,7 +101,9 @@ import androidx.compose.ui.unit.sp
+ import androidx.media3.common.C
+ import androidx.media3.common.Format
+ import androidx.media3.common.Player
++import androidx.media3.common.TrackGroup
+ import androidx.media3.common.TrackSelectionOverride
++import androidx.media3.exoplayer.ExoPlayer
+ import androidx.tv.material3.Icon
+ import coil3.compose.AsyncImage
+ import com.nuvio.tv.R
+@@ -157,6 +160,183 @@ internal fun speedText(speed: Float): String =
  /** One line in a pop-up list (a caption track, a quality, a speed). */
  internal class SheetChoice(val label: String, val selected: Boolean, val apply: () -> Unit)
-+
+ 
++/**
++ * One video format the stream offers: its picture height and quality ("1080p"), codec family, bitrate and the rest of
++ * the details shown, which track it is, and whether this device can play it and whether it is the one playing.
++ */
 +internal data class VideoFormatInfo(
 +    val title: String,
 +    val details: String,
-+    val selected: Boolean,
++    val playing: Boolean,
 +    val supported: Boolean,
 +    val height: Int,
 +    val bitrate: Int,
++    val trackGroup: TrackGroup,
++    val trackIndex: Int,
++)
++
++/** A format together with the numbers the Quality menu ranks it by. */
++private data class RankedVideoFormat(
++    val info: VideoFormatInfo,
++    val supported: Boolean,
++    val hardware: Boolean,
++    val quality: Int,
++    val pixels: Long,
++    val frameRate: Float,
++    val codecRank: Int,
++    val bitsPerPixelPerFrame: Double,
++)
++
++/**
++ * The Quality list's order: what this device can play first, then on weak devices what a hardware decoder takes, then
++ * the bigger picture (2160p before 1440p, 1080p, ...), 60 fps before 30, AV1 and VP9 before H.264 and the rest, and
++ * within that the higher bits per pixel per frame (between AV1 and VP9 the richer encode wins); bitrate and title only
++ * break exact ties.
++ */
++private val VIDEO_FORMAT_RANK: Comparator<RankedVideoFormat> = compareBy(
++    { !it.supported },
++    { !it.hardware },
++    { -it.quality },
++    { -it.pixels },
++    { it.codecRank },
++    { -it.frameRate },
++    { -it.bitsPerPixelPerFrame },
++    { -it.info.bitrate },
++    { it.info.title },
 +)
 +
 +@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-+internal fun videoFormatInfo(player: Player, context: Context): List<VideoFormatInfo> =
-+    player.currentTracks.groups
++internal fun videoFormatInfo(player: ExoPlayer, context: Context): List<VideoFormatInfo> {
++    // The format on screen now. An adaptive stream marks every size it may switch to as selected, so the player's own
++    // current video format is what tells the one playing apart.
++    val playing = player.videoFormat
++    fun isPlaying(format: Format): Boolean {
++        if (playing == null) return false
++        return if (playing.id != null && format.id != null) {
++            playing.id == format.id
++        } else {
++            playing.width == format.width && playing.height == format.height &&
++                playing.codecs == format.codecs && playing.bitrate == format.bitrate
++        }
++    }
++    // Weak devices (the ones compatibility mode is for) prefer a hardware decoder at a lower size over a software one.
++    val profile = YouTubeCompatibility.deviceProfile(context)
++    val weakDevice = profile.needsCompatibility
++    return player.currentTracks.groups
 +        .filter { it.type == C.TRACK_TYPE_VIDEO }
 +        .flatMap { group ->
 +            (0 until group.length).map { index ->
 +                val format = group.getTrackFormat(index)
 +                val supported = group.isTrackSupported(index)
-+                val selected = group.isTrackSelected(index)
++                val nowPlaying = isPlaying(format)
 +                val resolution = format.height.takeIf { it > 0 }?.let { "${it}p" }
 +                    ?: context.getString(R.string.nutube_video_resolution_unknown)
++                // The stream's codec string ("avc1.640028", "vp09.00.51.08") and, when it is one we know, its family.
 +                val codec = format.codecs?.takeIf { it.isNotBlank() }
 +                    ?: format.sampleMimeType?.takeIf { it.isNotBlank() }
++                val codecName = codec?.let(::codecFamilyName) ?: codec
 +                    ?: context.getString(R.string.nutube_video_codec_unknown)
 +                val dimensions = if (format.width > 0 && format.height > 0) "${format.width} × ${format.height}" else null
 +                val bitrate = format.bitrate.takeIf { it > 0 }?.let(::videoBitrateLabel)
-+                    ?: context.getString(R.string.nutube_video_bitrate_unknown)
 +                val frameRate = format.frameRate.takeIf { it > 0f }?.let {
 +                    String.format(Locale.getDefault(), "%.2f fps", it)
 +                }
 +                val status = context.getString(
 +                    if (supported) R.string.nutube_video_supported else R.string.nutube_video_not_supported
 +                )
++                // Quality, codec and bitrate at a glance; the stream's own ids and the device's verdict below.
++                val title = listOfNotNull(resolution, codecName, bitrate).joinToString(" · ")
 +                val details = listOfNotNull(
++                    format.id?.takeIf(::looksLikeItag)?.let { context.getString(R.string.nutube_video_itag, it) },
++                    codec?.takeIf { it != codecName },
 +                    dimensions,
-+                    bitrate,
++                    context.getString(R.string.nutube_video_bitrate_unknown).takeIf { bitrate == null },
 +                    frameRate,
 +                    status,
-+                    context.getString(R.string.nutube_video_selected).takeIf { selected },
++                    context.getString(R.string.nutube_video_playing).takeIf { nowPlaying },
 +                ).joinToString(" · ")
-+                VideoFormatInfo(
-+                    title = "$resolution · $codec",
-+                    details = details,
-+                    selected = selected,
++                RankedVideoFormat(
++                    info = VideoFormatInfo(
++                        title = title,
++                        details = details,
++                        playing = nowPlaying,
++                        supported = supported,
++                        height = format.height,
++                        bitrate = format.bitrate,
++                        trackGroup = group.mediaTrackGroup,
++                        trackIndex = index,
++                    ),
 +                    supported = supported,
-+                    height = format.height,
-+                    bitrate = format.bitrate,
++                    hardware = weakDevice && decodesInHardware(format, profile),
++                    quality = qualityHeight(format),
++                    pixels = format.width.coerceAtLeast(0).toLong() * format.height.coerceAtLeast(0).toLong(),
++                    frameRate = format.frameRate,
++                    codecRank = videoCodecRank(codec),
++                    bitsPerPixelPerFrame = bitsPerPixelPerFrame(format),
 +                )
 +            }
 +        }
-+        .sortedWith(compareByDescending<VideoFormatInfo> { it.height }.thenByDescending { it.bitrate }.thenBy { it.title })
++        .sortedWith(VIDEO_FORMAT_RANK)
++        .map { it.info }
++}
++
++/** The quality a picture is labelled by: its height, or its width on an upright video (its short side). */
++private fun qualityHeight(format: Format): Int =
++    if (format.width > 0 && format.height > format.width) format.width else format.height
++
++/** AV1 and VP9 first, H.264 next, anything else (HEVC, VP8, unknown) last. */
++private fun videoCodecRank(codecs: String?): Int {
++    val text = codecs?.lowercase() ?: return 2
++    return when {
++        "av01" in text || "vp09" in text || "vp9" in text -> 0
++        "avc" in text -> 1
++        else -> 2
++    }
++}
++
++/** Bits the encode spends on each pixel of each frame: between codecs at one size and frame rate the larger is richer. */
++private fun bitsPerPixelPerFrame(format: Format): Double {
++    val pixels = format.width.coerceAtLeast(0).toLong() * format.height.coerceAtLeast(0).toLong()
++    val fps = format.frameRate
++    return if (pixels > 0L && fps > 0f && format.bitrate > 0) format.bitrate / (pixels * fps.toDouble()) else 0.0
++}
++
++/** Whether a hardware decoder on this device takes [format]'s codec at its height. */
++private fun decodesInHardware(format: Format, profile: YouTubeDeviceProfile): Boolean {
++    val codec = (format.codecs ?: format.sampleMimeType).orEmpty().lowercase()
++    val height = format.height
++    fun fits(hasDecoder: Boolean, maxHeight: Int?): Boolean =
++        hasDecoder && (maxHeight == null || height in 1..maxHeight)
++    return when {
++        "avc" in codec -> fits(profile.hasHardwareAvc, profile.maxAvcHeight)
++        "vp09" in codec || "vp9" in codec -> fits(profile.hasHardwareVp9, profile.maxVp9Height)
++        "av01" in codec -> fits(profile.hasHardwareAv1, profile.maxAv1Height)
++        else -> false
++    }
++}
++
++/** The codec family a codec string belongs to ("avc1.640028" -> "H.264"), or null when it isn't one we know. */
++private fun codecFamilyName(codecs: String): String? = when {
++    codecs.startsWith("avc", ignoreCase = true) -> "H.264"
++    codecs.startsWith("hvc", ignoreCase = true) || codecs.startsWith("hev", ignoreCase = true) -> "HEVC"
++    codecs.startsWith("vp09", ignoreCase = true) || codecs.startsWith("vp9", ignoreCase = true) -> "VP9"
++    codecs.startsWith("vp8", ignoreCase = true) -> "VP8"
++    codecs.startsWith("av01", ignoreCase = true) -> "AV1"
++    else -> null
++}
++
++/** YouTube's format id (itag) as the stream's DASH manifest names it ("137", "299"), never other ids. */
++private fun looksLikeItag(id: String): Boolean {
++    val digits = id.removeSuffix("-drc")
++    return digits.length in 2..3 && digits.all { it in '0'..'9' }
++}
 +
 +private fun videoBitrateLabel(bitsPerSecond: Int): String = when {
 +    bitsPerSecond >= 1_000_000 -> String.format(Locale.getDefault(), "%.1f Mbps", bitsPerSecond / 1_000_000f)
 +    bitsPerSecond >= 1_000 -> "${bitsPerSecond / 1_000} kbps"
 +    else -> "$bitsPerSecond bps"
 +}
- 
++
  private fun trackName(format: Format): String? {
      val label = format.label?.takeIf { it.isNotBlank() }
-@@ -901,6 +959,60 @@
+     if (label != null) return label
+@@ -901,6 +1081,40 @@ internal fun NuTubeSheetRow(
      }
  }
  
++/** A video format in the Quality pop-up: quality, codec and bitrate on top, the stream's details and Playing below. */
 +@Composable
-+internal fun NuTubeVideoFormatsSheet(formats: List<VideoFormatInfo>, onClose: () -> Unit) {
-+    NuTubeSheet(
-+        stringResource(R.string.nutube_video_formats),
-+        onClose,
-+        subtitle = stringResource(R.string.nutube_video_formats_subtitle),
-+    ) { first ->
-+        if (formats.isEmpty()) {
-+            NuTubeSheetRow(
-+                stringResource(R.string.nutube_video_formats_empty),
-+                requester = first,
-+                onClick = {},
-+            )
-+        } else {
-+            formats.forEachIndexed { index, format ->
-+                VideoFormatRow(format, requester = if (index == 0) first else null)
-+            }
-+        }
-+    }
-+}
-+
-+@Composable
-+private fun VideoFormatRow(format: VideoFormatInfo, requester: FocusRequester?) {
++internal fun VideoFormatRow(format: VideoFormatInfo, requester: FocusRequester?, onClick: () -> Unit) {
 +    val shape = RoundedCornerShape(12.dp)
 +    MuiFocusBox(
 +        Modifier.fillMaxWidth(),
@@ -147,11 +216,11 @@
 +        scale = 1f,
 +        ring = false,
 +        requester = requester,
-+        onClick = {},
++        onClick = onClick,
 +    ) { focused ->
 +        Column(
 +            Modifier.fillMaxWidth()
-+                .muiRowFocus(focused, shape, idle = if (format.selected) Mui.accent.copy(alpha = 0.16f) else Color.Transparent)
++                .muiRowFocus(focused, shape, idle = if (format.playing) Mui.accent.copy(alpha = 0.16f) else Color.Transparent)
 +                .padding(horizontal = 14.dp, vertical = 11.dp),
 +            verticalArrangement = Arrangement.spacedBy(3.dp),
 +        ) {
@@ -159,12 +228,12 @@
 +                LiveText(
 +                    format.title,
 +                    size = 15.sp,
-+                    weight = if (format.selected) FontWeight.Bold else FontWeight.SemiBold,
++                    weight = if (format.playing) FontWeight.Bold else FontWeight.SemiBold,
 +                    color = Mui.Text,
 +                    maxLines = 1,
 +                    modifier = Modifier.weight(1f),
 +                )
-+                if (format.selected) Icon(Icons.Default.Check, contentDescription = null, tint = Mui.accent, modifier = Modifier.size(18.dp))
++                if (format.playing) Icon(Icons.Default.Check, contentDescription = null, tint = Mui.accent, modifier = Modifier.size(18.dp))
 +            }
 +            LiveText(format.details, size = 12.sp, color = if (focused) Mui.Text else Mui.Dim, maxLines = 2)
 +        }
@@ -174,21 +243,77 @@
  /** A pop-up that lists [choices] and closes once one is picked. The picked one takes the highlight first. */
  @Composable
  internal fun NuTubeChoiceSheet(title: String, choices: List<SheetChoice>, onClose: () -> Unit) {
+--- a/optional-videos/kotlin/com/nuvio/tv/youtube/VideoPlayer.kt
++++ b/optional-videos/kotlin/com/nuvio/tv/youtube/VideoPlayer.kt
+@@ -44,6 +44,7 @@ import androidx.media3.common.MediaItem
+ import androidx.media3.common.MimeTypes
+ import androidx.media3.common.PlaybackException
+ import androidx.media3.common.Player
++import androidx.media3.common.TrackSelectionOverride
+ import androidx.media3.exoplayer.ExoPlayer
+ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+ import androidx.media3.ui.PlayerView
+@@ -802,20 +803,40 @@ internal fun VideoPlayer(
+                 PlayerSheet.AUDIO -> NuTubeChoiceSheet(stringResource(R.string.mpb_audio), audio.map { c ->
+                     SheetChoice(c.label, c.selected) { c.apply(); fromSettings = false }
+                 }, ::closeSheet)
++                // The quality list is the formats this video offers now; picking one plays that format.
+                 PlayerSheet.QUALITY -> {
+                     val auto = stringResource(R.string.mpb_auto)
+-                    val heights = YouTubeSettings.qualityCycle(context).distinct()
+-                    val ordered = heights.filter { it <= 0 } + heights.filter { it > 0 }.sortedDescending()
+-                    NuTubeChoiceSheet(stringResource(R.string.mpb_quality), ordered.map { h ->
+-                        SheetChoice(if (h <= 0) auto else "${h}p", h == quality) {
+-                            YouTubeSettings.onUserSelectedQuality(context, h)
+-                            YouTubeSettings.setPreferredHeight(context, h)
+-                            quality = h
++                    val formats = videoFormatInfo(player, context)
++                    NuTubeSheet(
++                        stringResource(R.string.mpb_quality),
++                        ::closeSheet,
++                        subtitle = stringResource(R.string.nutube_quality_formats_subtitle),
++                    ) { first ->
++                        NuTubeSheetRow(auto, selected = quality <= 0, requester = first) {
++                            quality = 0
++                            YouTubeSettings.onUserSelectedQuality(context, 0)
++                            YouTubeSettings.setPreferredHeight(context, 0)
+                             fromSettings = false
+                             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
++                                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                 .limitQuality(YouTubeSettings.effectivePreferredHeight(context), upright).build()
++                            closeSheet()
+                         }
+-                    }, ::closeSheet)
++                        formats.forEach { format ->
++                            VideoFormatRow(format, requester = null) {
++                                val height = format.height.takeIf { it > 0 } ?: 0
++                                quality = height
++                                YouTubeSettings.onUserSelectedQuality(context, height)
++                                YouTubeSettings.setPreferredHeight(context, height)
++                                fromSettings = false
++                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
++                                    .limitQuality(YouTubeSettings.effectivePreferredHeight(context), upright)
++                                    .setOverrideForType(TrackSelectionOverride(format.trackGroup, format.trackIndex))
++                                    .build()
++                                closeSheet()
++                            }
++                        }
++                    }
+                 }
+                 PlayerSheet.SPEED -> {
+                     val normal = stringResource(R.string.player_speed_normal)
 --- a/optional-videos/res/values/strings_youtube.xml
 +++ b/optional-videos/res/values/strings_youtube.xml
-@@ -201,4 +201,15 @@
+@@ -201,4 +201,12 @@
      <string name="nutube_set_order_sub">"Pick a tab, then move it up or down"</string>
      <string name="nutube_set_drawer_sub">"Account, playback and what you see"</string>
      <string name="nutube_playback_stopped">"Playback stopped (%1$s). Press OK to retry or Back to return."</string>
-+    <string name="nutube_video_formats">Video formats</string>
-+    <string name="nutube_video_formats_subtitle">Tracks reported by the current stream; support depends on this device.</string>
-+    <string name="nutube_video_formats_summary">%1$d of %2$d supported</string>
-+    <string name="nutube_video_formats_not_available">Not available yet</string>
-+    <string name="nutube_video_formats_empty">No video formats have been reported yet.</string>
++    <string name="nutube_quality_formats_subtitle">The formats this video offers; Auto lets the player choose.</string>
 +    <string name="nutube_video_resolution_unknown">Unknown resolution</string>
 +    <string name="nutube_video_codec_unknown">Unknown codec</string>
 +    <string name="nutube_video_bitrate_unknown">Bitrate unknown</string>
++    <string name="nutube_video_itag">itag %1$s</string>
 +    <string name="nutube_video_supported">Supported</string>
 +    <string name="nutube_video_not_supported">Not supported</string>
-+    <string name="nutube_video_selected">Selected</string>
++    <string name="nutube_video_playing">Playing</string>
  </resources>
